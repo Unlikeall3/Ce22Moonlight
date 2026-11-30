@@ -21,7 +21,7 @@ jobs:
       - name: Зависимости
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential pkg-config git patchelf \
+          sudo apt-get install -y cmake build-essential pkg-config git patchelf zip file binutils \
             libasound2-dev libcurl4-openssl-dev libssl-dev libopus-dev libevdev-dev libudev-dev \
             libavahi-client-dev libavahi-common-dev libexpat1-dev uuid-dev libpulse-dev
 
@@ -51,12 +51,14 @@ jobs:
           cd ml
           git checkout "${{ github.event.inputs.ml_ref || '33142e58ebd576085a076f4ce24881d20b3c4ef5' }}"
           git submodule update --init --recursive
-          cp ../patches/aml.c src/video/aml.c
+          if [ -f ../patches/aml.c ]; then
+            cp ../patches/aml.c src/video/aml.c
+          fi
 
       - name: Сборка
         run: |
           set -e
-          cd ml && mkdir build && cd build
+          cd ml && mkdir -p build && cd build
           # amcodec: подсовываем найденные пути (cmake/FindAmlogic.cmake ищет в /usr/include/amcodec и /usr/lib/aml_libs)
           sudo mkdir -p /usr/include/amcodec /usr/lib/aml_libs
           sudo cp -a "$AML_INC"/. /usr/include/amcodec/
@@ -66,8 +68,13 @@ jobs:
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_SHARED_LINKER_FLAGS="-Wl,--allow-shlib-undefined -Wl,-rpath-link,/usr/lib/aml_libs" \
             -DCMAKE_EXE_LINKER_FLAGS="-Wl,--allow-shlib-undefined -Wl,-rpath-link,/usr/lib/aml_libs"
-          make -j"$(nproc)" VERBOSE=0
-          sudo make install
+          make -j"$(nproc)" moonlight VERBOSE=0
+          sudo make install || true
+          sudo mkdir -p /opt/ml/bin /opt/ml/lib
+          if [ ! -f /opt/ml/bin/moonlight ] && [ -f moonlight ]; then
+            sudo cp -f moonlight /opt/ml/bin/moonlight
+          fi
+          find . -name '*.so*' -exec sudo cp -Pf {} /opt/ml/lib/ \; 2>/dev/null || true
           ls -R /opt/ml | head -40
 
       - name: Пакет (bin/ lib/ для Phone Remote)
@@ -75,12 +82,14 @@ jobs:
           set -e
           P=pkg/moonlight64; mkdir -p $P/bin $P/lib
           cp /opt/ml/bin/moonlight $P/bin/
+          chmod +x $P/bin/moonlight
           cp /opt/ml/lib*/libmoonlight-*.so $P/lib/ 2>/dev/null || cp -a /opt/ml/lib/*/libmoonlight-*.so $P/lib/ 2>/dev/null || true
+          cp -a /opt/ml/lib/*.so* $P/lib/ 2>/dev/null || true
           find /opt/ml -name 'libgamestream*.so*' -exec cp -a {} $P/lib/ \;
           find /opt/ml -name 'libmoonlight-common*.so*' -exec cp -a {} $P/lib/ \;
           find /opt/ml -name 'gamecontrollerdb.txt' -exec cp {} $P/ \; || true
           # сторонние библиотеки (кроме системных glibc и родных для CE: amcodec/alsa/drm)
-          for f in $P/bin/moonlight $P/lib/*.so*; do ldd "$f" 2>/dev/null; done | awk '/=> \//{print $3}' | sort -u |
+          for f in $P/bin/moonlight $P/lib/*.so*; do [ -e "$f" ] && ldd "$f" 2>/dev/null || true; done | awk '/=> \//{print $3}' | sort -u |
             grep -Ev '/(libc|libm|libdl|libpthread|librt|libresolv|libutil|libgcc_s|libstdc\+\+|ld-linux-aarch64)\.so|libamcodec|libamadec|libamavutils|libasound|libdrm|libGL|libEGL' |
             while read l; do cp -nL "$l" $P/lib/; done
           echo "== ldd moonlight =="; LD_LIBRARY_PATH=$P/lib ldd $P/bin/moonlight || true
