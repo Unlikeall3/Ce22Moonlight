@@ -1,0 +1,15 @@
+name: build-moonlight-ce22
+on:
+  workflow_dispatch:
+  push:
+    paths: ["patch/**", "build.sh", ".github/workflows/build.yml"]
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moonlight64-ce22
+          path: _work/moonlight64-ce22.zip
